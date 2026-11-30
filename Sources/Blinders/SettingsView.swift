@@ -40,12 +40,13 @@ struct SettingsView: View {
             }
 
             Section("Look") {
-                Picker("Blur", selection: $model.strength) {
+                Picker("Background", selection: $model.strength) {
                     ForEach(Strength.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 Picker("Grain", selection: $model.grain) {
                     ForEach(Grain.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
+                .disabled(!model.strength.allowsGrain)
                 Picker("Fade speed", selection: $model.speed) {
                     ForEach(MotionSpeed.allCases, id: \.self) { Text($0.title).tag($0) }
                 }

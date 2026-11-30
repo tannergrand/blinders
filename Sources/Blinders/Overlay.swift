@@ -1,15 +1,17 @@
 import AppKit
 
 enum Strength: String, CaseIterable {
-    case light, medium, heavy
+    case light, medium, heavy, blackout
 
     var title: String { rawValue.capitalized }
     var blurRadius: Int {
-        switch self { case .light: 12; case .medium: 30; case .heavy: 60 }
+        switch self { case .light: 12; case .medium: 30; case .heavy: 60; case .blackout: 0 }
     }
+    /// Blackout is solid black: nothing behind the front window shows at all.
     var tint: CGFloat {
-        switch self { case .light: 0.08; case .medium: 0.16; case .heavy: 0.26 }
+        switch self { case .light: 0.08; case .medium: 0.16; case .heavy: 0.26; case .blackout: 1 }
     }
+    var allowsGrain: Bool { self != .blackout }
 }
 
 enum Grain: String, CaseIterable {
@@ -239,7 +241,7 @@ final class OverlayLayer {
                 v.addSubview(GrainView(frame: v.bounds))
             }
             let g = (w.contentView as? GrainView) ?? w.contentView?.subviews.compactMap { $0 as? GrainView }.first
-            g?.grain = grain
+            g?.grain = strength.allowsGrain ? grain : .off
         }
     }
 

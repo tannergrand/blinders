@@ -6,7 +6,7 @@ the menu bar. Closing the window keeps it running; click the Dock icon to get it
 - Toggle: ⌃⌥B, shake the cursor (side to side or up and down), the switch in the
   window, or right-click the Dock icon
 - Opened at login, it starts without showing the window
-- Blur: Light, Medium, Heavy
+- Background: Light, Medium, Heavy (blur), or Blackout (solid black, no grain)
 - Grain: Off, Subtle, Strong (film-grain speckle over the blur, see `docs/grain-sample.png`)
 - Shake Sensitivity: High, Medium (default), Low
 - Fades in and out, easing blur radius and opacity together
@@ -94,3 +94,4 @@ shakes but false-toggled 6–33 times an hour, so no preset uses it.
   20 times a second only for 0.6 s after a click, an app switch, or a fix
   (4 times a second otherwise). CPU went from 2.4% to 1.3% of one core over
   30 s of normal use. ⌘` switches inside one app are caught at the slow rate.
+- v0.7.0: Blackout checked in the settings render only; not looked at on screen.
