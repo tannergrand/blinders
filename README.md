@@ -85,3 +85,12 @@ shakes but false-toggled 6–33 times an hour, so no preset uses it.
   overlays move in one frame. The follow-up checks and the Space wait are taken
   from Dimsum (github.com/nshi/dimsum, MIT). Not yet measured on screen: the Mac
   was locked.
+- v0.6.2, from the v0.6.1 log of real use: 11 switches each needed one fix
+  40–160 ms later (the case v0.6.1 targets), but under Claude and Teams the
+  check failed every tick for 1–2 s at a time, and Blinders re-placed the blur
+  every 50 ms. Windows of the front app itself (popovers, panels) may now sit
+  between it and the blur, and fixes are capped at 3 a second.
+- v0.6.2 cost: one window-list read per check instead of two, and checks run
+  20 times a second only for 0.6 s after a click, an app switch, or a fix
+  (4 times a second otherwise). CPU went from 2.4% to 1.3% of one core over
+  30 s of normal use. ⌘` switches inside one app are caught at the slow rate.

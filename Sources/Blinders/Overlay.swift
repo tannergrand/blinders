@@ -129,48 +129,59 @@ enum ScreenUpdates {
     }
 }
 
-enum FrontWindow {
-    /// The topmost normal-layer, visible window owned by `pid`, in global z-order.
-    static func topWindow(of pid: pid_t, excluding skip: Set<CGWindowID> = []) -> CGWindowID? {
+/// One read of the window list, shared by everything a check needs.
+/// Reading it is the main cost of running Blinders, so each check reads it once.
+struct WindowSnapshot {
+    struct Window {
+        let id: CGWindowID
+        let pid: pid_t
+        let owner: String
+        let visible: Bool      // not fully transparent, not a tiny helper window
+    }
+    /// Normal-layer windows on screen, front to back.
+    let windows: [Window]
+
+    static func take() -> WindowSnapshot {
         let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { return nil }
-        for info in list {
-            guard (info[kCGWindowOwnerPID as String] as? Int) == Int(pid),
-                  (info[kCGWindowLayer as String] as? Int) == 0,
+        let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] ?? []
+        return WindowSnapshot(windows: list.compactMap { info in
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
                   let n = info[kCGWindowNumber as String] as? Int,
-                  !skip.contains(CGWindowID(n)) else { continue }
-            if let alpha = info[kCGWindowAlpha as String] as? Double, alpha < 0.01 { continue }
+                  let pid = info[kCGWindowOwnerPID as String] as? Int else { return nil }
+            var visible = true
+            if let alpha = info[kCGWindowAlpha as String] as? Double, alpha < 0.01 { visible = false }
             if let b = info[kCGWindowBounds as String] as? [String: Any],
                let rect = CGRect(dictionaryRepresentation: b as CFDictionary),
-               rect.width < 40 || rect.height < 40 { continue }
-            if let n = info[kCGWindowNumber as String] as? Int { return CGWindowID(n) }
-        }
-        return nil
+               rect.width < 40 || rect.height < 40 { visible = false }
+            return Window(id: CGWindowID(n), pid: pid_t(pid),
+                          owner: info[kCGWindowOwnerName as String] as? String ?? "?", visible: visible)
+        })
     }
 
-    /// True when the overlay sits directly under `wid`: nothing visible between
-    /// them, and no overlay window above it.
-    static func overlay(_ overlays: Set<CGWindowID>, isDirectlyBelow wid: CGWindowID) -> Bool {
-        let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-        guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { return false }
-        var passedTarget = false
-        for info in list where (info[kCGWindowLayer as String] as? Int) == 0 {
-            guard let n = info[kCGWindowNumber as String] as? Int else { continue }
-            let id = CGWindowID(n)
-            if id == wid { passedTarget = true; continue }
-            if overlays.contains(id) { return passedTarget }
-            if passedTarget {
-                // A visible window between the target and the overlay is wrong;
-                // invisible helper windows don't count.
-                if let alpha = info[kCGWindowAlpha as String] as? Double, alpha < 0.01 { continue }
-                if let b = info[kCGWindowBounds as String] as? [String: Any],
-                   let rect = CGRect(dictionaryRepresentation: b as CFDictionary),
-                   rect.width < 40 || rect.height < 40 { continue }
-                return false
-            }
-        }
-        return false
+    /// The topmost visible window owned by `pid`.
+    func top(of pid: pid_t, excluding skip: Set<CGWindowID> = []) -> CGWindowID? {
+        windows.first { $0.pid == pid && $0.visible && !skip.contains($0.id) }?.id
     }
+
+    /// nil when the overlay sits right under `wid`, otherwise what's wrong.
+    /// The front app's own extra windows (popovers, panels, toasts) may sit between:
+    /// they belong to the app in focus, and some apps re-raise them constantly.
+    /// Treating them as misplacement made Blinders re-place the blur every tick
+    /// under Claude and Teams.
+    func misplacement(of overlays: Set<CGWindowID>, under wid: CGWindowID) -> String? {
+        guard let target = windows.first(where: { $0.id == wid }) else { return "target not on screen" }
+        var passedTarget = false
+        for w in windows {
+            if w.id == wid { passedTarget = true; continue }
+            if overlays.contains(w.id) { return passedTarget ? nil : "overlay above the target" }
+            if passedTarget && w.visible && w.pid != target.pid { return "\(w.owner) window \(w.id) in between" }
+        }
+        return "overlay not found"
+    }
+}
+
+enum FrontWindow {
+    static func topWindow(of pid: pid_t) -> CGWindowID? { WindowSnapshot.take().top(of: pid) }
 }
 
 enum MotionSpeed: String, CaseIterable {
@@ -277,6 +288,9 @@ final class OverlayController {
     private var ticks = 0
     private var lastExternalPID: pid_t?
     private var settlingUntil: CFTimeInterval = 0
+    private var fastUntil: CFTimeInterval = 0
+    private var recentFixes: [CFTimeInterval] = []
+    private var clickMonitors: [Any] = []
     private let myPID = ProcessInfo.processInfo.processIdentifier
 
     init() {
@@ -293,10 +307,8 @@ final class OverlayController {
         ws.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
             self?.tick(force: true)
             // macOS can post this before it raises the new window, and keeps
-            // animating the activation for a moment after. Check again while it lands.
-            for delay in [0.03, 0.08, 0.15, 0.3] {
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self?.tick(force: false) }
-            }
+            // animating the activation for a moment after. Check fast while it lands.
+            self?.speedUp()
         }
         // Reordering during the Space slide flashes the blur over the arriving
         // windows. Wait for the slide to finish (as Dimsum does), then place it once.
@@ -306,6 +318,7 @@ final class OverlayController {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
                 self?.lastFront = 0
                 self?.tick(force: true)
+                self?.speedUp()
             }
         }
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != myPID {
@@ -320,14 +333,19 @@ final class OverlayController {
             if primary.windows.isEmpty { rebuild() }
             lastFront = 0
             tick(force: true)
-            // 20 Hz catches window switches inside one app, which post no notification,
-            // and puts the blur back within 50 ms if anything slips between.
-            timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
-                self?.tick(force: false)
+            // A click can switch windows inside one app, which posts no notification.
+            // Mouse-down monitoring needs no Accessibility permission.
+            let onClick: (NSEvent) -> Void = { [weak self] _ in self?.speedUp() }
+            if let g = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: onClick) { clickMonitors.append(g) }
+            if let l = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { onClick($0); return $0 }) {
+                clickMonitors.append(l)
             }
+            speedUp()
         } else {
             timer?.invalidate()
             timer = nil
+            clickMonitors.forEach(NSEvent.removeMonitor)
+            clickMonitors.removeAll()
             lastFront = 0
             fade(to: 0)
         }
@@ -348,17 +366,18 @@ final class OverlayController {
         guard isOn, CACurrentMediaTime() >= settlingUntil else { return }
         ticks += 1
         guard let front = NSWorkspace.shared.frontmostApplication else { return }
+        let snap = WindowSnapshot.take()
         var target: CGWindowID?
         if front.processIdentifier == myPID {
             // Blinders' own window in front stays sharp like any other app's.
-            target = FrontWindow.topWindow(of: myPID, excluding: overlayIDs)
+            target = snap.top(of: myPID, excluding: overlayIDs)
         } else {
             lastExternalPID = front.processIdentifier
         }
         // Blinders active with no window of its own (Dock click, a blinders:// URL):
         // keep focusing whatever app was in front before.
         if target == nil, let pid = lastExternalPID {
-            target = FrontWindow.topWindow(of: pid)
+            target = snap.top(of: pid)
         }
 
         if force { debug("tick front=\(front.localizedName ?? "?") target=\(target.map(String.init) ?? "nil") last=\(lastFront) shown=\(shown)") }
@@ -384,10 +403,40 @@ final class OverlayController {
         // Same window, but is the blur still right under it? An activation notice can
         // arrive before macOS raises the window, which used to leave the blur too low
         // for up to a second, with other windows sharp. Check on every tick instead.
-        if force || !FrontWindow.overlay(overlayIDs, isDirectlyBelow: wid) {
-            if !force { debug("misplaced under \(wid), fixing") }
+        if force {
             place(below: wid)
+        } else if let problem = snap.misplacement(of: overlayIDs, under: wid) {
+            // Something that keeps putting itself back would have Blinders move the
+            // blur every tick, which flickers. Fix at most 3 times a second.
+            let now = CACurrentMediaTime()
+            recentFixes = recentFixes.filter { now - $0 < 1 } + [now]
+            guard recentFixes.count <= 3 else { return }
+            debug("misplaced under \(wid): \(problem), fixing")
+            place(below: wid)
+            speedUp()
         }
+    }
+
+    /// Checks run 20 times a second for 0.6 s after a click, an app switch, or a fix,
+    /// then 4 times a second. Keyboard window switches inside one app (⌘`) are only
+    /// caught at the slow rate, since watching keys would need Accessibility permission.
+    private func speedUp() {
+        guard isOn else { return }
+        let wasSlow = CACurrentMediaTime() >= fastUntil
+        fastUntil = CACurrentMediaTime() + 0.6
+        if wasSlow || timer == nil { scheduleNext() }
+    }
+
+    private func scheduleNext() {
+        timer?.invalidate()
+        guard isOn else { timer = nil; return }
+        let interval = CACurrentMediaTime() < fastUntil ? 0.05 : 0.25
+        let t = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
+            self?.tick(force: false)
+            self?.scheduleNext()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
     }
 
     /// All screens' overlays move in one frame, so a second display can't lag a frame behind.
