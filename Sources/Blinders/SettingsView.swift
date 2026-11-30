@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @ObservedObject var model: BlindersModel
@@ -44,15 +43,6 @@ struct SettingsView: View {
                 Picker("Fade speed", selection: $model.speed) {
                     ForEach(MotionSpeed.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
-            }
-
-            Section("Always Visible") {
-                ForEach(model.alwaysVisible, id: \.self) { id in
-                    AlwaysVisibleRow(bundleID: id) {
-                        model.alwaysVisible.removeAll { $0 == id }
-                    }
-                }
-                Button("Add App…") { addApps() }
             }
 
             Section {
@@ -112,45 +102,6 @@ struct ShortcutRecorder: View {
             }
             .buttonStyle(.bordered)
             .tint(isRecording ? .accentColor : nil)
-        }
-    }
-}
-
-extension SettingsView {
-    func addApps() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.application]
-        panel.allowsMultipleSelection = true
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.prompt = "Add"
-        guard panel.runModal() == .OK else { return }
-        model.addAlwaysVisible(panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier })
-    }
-}
-
-struct AlwaysVisibleRow: View {
-    let bundleID: String
-    let remove: () -> Void
-
-    private var appURL: URL? { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if let url = appURL {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
-                    .resizable()
-                    .frame(width: 20, height: 20)
-                Text(FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""))
-            } else {
-                Image(systemName: "app.dashed").frame(width: 20, height: 20)
-                Text(bundleID).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Button(action: remove) {
-                Image(systemName: "minus.circle.fill").foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("Remove")
         }
     }
 }

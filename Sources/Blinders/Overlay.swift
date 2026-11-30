@@ -139,7 +139,6 @@ struct WindowSnapshot {
         let pid: pid_t
         let owner: String
         let visible: Bool      // not fully transparent, not a tiny helper window
-        let bounds: CGRect     // global, top-left origin (CoreGraphics)
     }
     /// Normal-layer windows on screen, front to back.
     let windows: [Window]
@@ -153,14 +152,11 @@ struct WindowSnapshot {
                   let pid = info[kCGWindowOwnerPID as String] as? Int else { return nil }
             var visible = true
             if let alpha = info[kCGWindowAlpha as String] as? Double, alpha < 0.01 { visible = false }
-            var bounds = CGRect.zero
             if let b = info[kCGWindowBounds as String] as? [String: Any],
-               let rect = CGRect(dictionaryRepresentation: b as CFDictionary) {
-                bounds = rect
-                if rect.width < 40 || rect.height < 40 { visible = false }
-            }
+               let rect = CGRect(dictionaryRepresentation: b as CFDictionary),
+               rect.width < 40 || rect.height < 40 { visible = false }
             return Window(id: CGWindowID(n), pid: pid_t(pid),
-                          owner: info[kCGWindowOwnerName as String] as? String ?? "?", visible: visible, bounds: bounds)
+                          owner: info[kCGWindowOwnerName as String] as? String ?? "?", visible: visible)
         })
     }
 
@@ -186,41 +182,6 @@ struct WindowSnapshot {
     }
 }
 
-enum RectMath {
-    /// `rects` with `cut` taken out, as non-overlapping rectangles.
-    static func subtract(_ cut: CGRect, from rects: [CGRect]) -> [CGRect] {
-        rects.flatMap { a -> [CGRect] in
-            let i = a.intersection(cut)
-            guard !i.isNull, i.width > 0, i.height > 0 else { return [a] }
-            var out: [CGRect] = []
-            if i.minY > a.minY { out.append(CGRect(x: a.minX, y: a.minY, width: a.width, height: i.minY - a.minY)) }
-            if a.maxY > i.maxY { out.append(CGRect(x: a.minX, y: i.maxY, width: a.width, height: a.maxY - i.maxY)) }
-            if i.minX > a.minX { out.append(CGRect(x: a.minX, y: i.minY, width: i.minX - a.minX, height: i.height)) }
-            if a.maxX > i.maxX { out.append(CGRect(x: i.maxX, y: i.minY, width: a.maxX - i.maxX, height: i.height)) }
-            return out
-        }
-    }
-
-    static func subtract(_ cuts: [CGRect], from rects: [CGRect]) -> [CGRect] {
-        cuts.reduce(rects) { subtract($1, from: $0) }
-    }
-}
-
-extension WindowSnapshot {
-    /// The uncovered parts of every always-visible window that sits below `wid`
-    /// (so under the blur), in AppKit coordinates. Windows above the blur need no hole.
-    func holes(below wid: CGWindowID, overlays: Set<CGWindowID>, keep: (pid_t) -> Bool) -> [NSRect] {
-        guard let targetIndex = windows.firstIndex(where: { $0.id == wid }),
-              let mainHeight = NSScreen.screens.first?.frame.height else { return [] }
-        var cg: [CGRect] = []
-        for (i, w) in windows.enumerated() where i > targetIndex && w.visible && !overlays.contains(w.id) && keep(w.pid) {
-            let above = windows[..<i].filter { $0.visible && !overlays.contains($0.id) }.map(\.bounds)
-            cg += RectMath.subtract(above, from: [w.bounds])
-        }
-        return cg.map { NSRect(x: $0.minX, y: mainHeight - $0.maxY, width: $0.width, height: $0.height).integral }
-    }
-}
-
 enum FrontWindow {
     static func topWindow(of pid: pid_t) -> CGWindowID? { WindowSnapshot.take().top(of: pid) }
 }
@@ -234,8 +195,7 @@ enum MotionSpeed: String, CaseIterable {
     }
 }
 
-/// Click-through blurred windows that tile the screens, leaving holes where
-/// always-visible apps' windows show through.
+/// One click-through blurred window per screen.
 final class OverlayLayer {
     private(set) var windows: [NSWindow] = []
     private(set) var level: CGFloat = 0     // 0 hidden … 1 full blur
@@ -265,26 +225,6 @@ final class OverlayLayer {
         w.alphaValue = 0
         w.setFrame(frame, display: false)
         return w
-    }
-
-    /// Reuses windows where it can, so moving a hole doesn't rebuild the layer.
-    func setTiles(_ frames: [NSRect]) {
-        while windows.count > frames.count { windows.removeLast().orderOut(nil) }
-        for (w, f) in zip(windows, frames) where w.frame != f {
-            w.setFrame(f, display: true)
-            Self.markGrain(w.contentView)    // the grain grid depends on position
-        }
-        if windows.count < frames.count {
-            windows += frames[windows.count...].map(Self.makeWindow)
-            applyStyle()
-        }
-        setLevel(level)
-    }
-
-    private static func markGrain(_ v: NSView?) {
-        guard let v else { return }
-        if v is GrainView { v.needsDisplay = true }
-        v.subviews.forEach(markGrain)
     }
 
     func applyStyle() {
@@ -334,28 +274,6 @@ final class OverlayController {
         didSet { primary.grain = grain; primary.applyStyle() }
     }
     var speed: MotionSpeed = .normal
-    /// Bundle IDs whose windows stay sharp wherever they are.
-    var alwaysVisible: Set<String> = [] {
-        didSet { if isOn { tick(force: false) } }
-    }
-    private var tiles: [NSRect] = []
-    private var bundleIDs: [pid_t: String] = [:]
-
-    private func bundleID(_ pid: pid_t) -> String? {
-        if let id = bundleIDs[pid] { return id }
-        let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-        bundleIDs[pid] = id ?? ""
-        return id
-    }
-
-    /// Screens minus the holes. Too many pieces (a pile of overlapping windows)
-    /// falls back to no holes rather than dozens of windows.
-    private func tileFrames(holes: [NSRect]) -> [NSRect] {
-        let screens = NSScreen.screens.map(\.frame)
-        guard !holes.isEmpty else { return screens }
-        let pieces = RectMath.subtract(holes, from: screens).filter { $0.width >= 1 && $0.height >= 1 }
-        return pieces.count <= 48 ? pieces : screens
-    }
 
     private let primary = OverlayLayer()
     private var overlayIDs: Set<CGWindowID> { primary.ids }
@@ -420,9 +338,7 @@ final class OverlayController {
             // A click can switch windows inside one app, which posts no notification.
             // Mouse-down monitoring needs no Accessibility permission.
             let onClick: (NSEvent) -> Void = { [weak self] _ in self?.speedUp() }
-            if let g = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged], handler: onClick) {
-                clickMonitors.append(g)
-            }
+            if let g = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown, handler: onClick) { clickMonitors.append(g) }
             if let l = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown, handler: { onClick($0); return $0 }) {
                 clickMonitors.append(l)
             }
@@ -441,7 +357,6 @@ final class OverlayController {
         finishAnimation()
         let frames = NSScreen.screens.map(\.frame)
         primary.rebuild(frames: frames)
-        tiles = frames
         shown = false
         if isOn {
             lastFront = 0
@@ -474,21 +389,6 @@ final class OverlayController {
             fade(to: 0)
             return
         }
-        // Holes for always-visible apps. Re-tiling moves windows, so place again after.
-        let keep = alwaysVisible
-        let wanted = keep.isEmpty ? NSScreen.screens.map(\.frame)
-            : tileFrames(holes: snap.holes(below: wid, overlays: overlayIDs) { [unowned self] pid in
-                self.bundleID(pid).map(keep.contains) ?? false
-            })
-        if wanted != tiles {
-            tiles = wanted
-            ScreenUpdates.atomically {
-                primary.setTiles(wanted)
-                primary.order(below: wid)
-            }
-            if shown && wid == lastFront { return }
-        }
-
         if !shown {
             lastFront = wid
             place(below: wid)

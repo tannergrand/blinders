@@ -104,26 +104,6 @@ enum SelfTest {
         check("a hotkey registers with macOS", HotKeyCenter.shared.register(id: 99, odd) {})
         HotKeyCenter.shared.unregister(id: 99)
 
-        // Holes for always-visible apps
-        let screenRect = CGRect(x: 0, y: 0, width: 1000, height: 800)
-        let hole = CGRect(x: 200, y: 100, width: 300, height: 200)
-        let pieces = RectMath.subtract(hole, from: [screenRect])
-        let area = pieces.reduce(0) { $0 + $1.width * $1.height }
-        check("one hole leaves 4 tiles covering the rest exactly",
-              pieces.count == 4 && area == screenRect.width * screenRect.height - hole.width * hole.height)
-        check("no tile overlaps the hole", pieces.allSatisfy { !$0.intersects(hole) })
-        let two = RectMath.subtract([hole, CGRect(x: 400, y: 150, width: 300, height: 300)], from: [screenRect])
-        let pairsOverlap = two.indices.contains { i in two.indices.contains { j in i < j && two[i].intersection(two[j]).width > 0 && two[i].intersection(two[j]).height > 0 } }
-        check("two overlapping holes leave tiles that don't overlap each other", !pairsOverlap)
-        let fakeSnap = WindowSnapshot(windows: [
-            .init(id: 1, pid: 10, owner: "Front", visible: true, bounds: CGRect(x: 0, y: 0, width: 500, height: 500)),
-            .init(id: 2, pid: 20, owner: "Kept", visible: true, bounds: CGRect(x: 300, y: 0, width: 400, height: 300)),
-            .init(id: 3, pid: 30, owner: "Other", visible: true, bounds: CGRect(x: 0, y: 0, width: 1000, height: 800)),
-        ])
-        let fakeHoles = fakeSnap.holes(below: 1, overlays: []) { $0 == 20 }
-        let holeArea = fakeHoles.reduce(0) { $0 + $1.width * $1.height }
-        check("a kept window's hole skips the part the front window covers", holeArea == 200 * 300)
-
         check("SkyLight blur symbols resolve", Blur.isAvailable)
         check("SkyLight screen-update grouping resolves", ScreenUpdates.isAvailable)
 

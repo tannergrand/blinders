@@ -10,9 +10,6 @@ the menu bar. Closing the window keeps it running; click the Dock icon to get it
   Esc cancels, Delete removes. A combo needs ⌘, ⌥, or ⌃, or can be an F-key alone.
   A combo already used by another action moves to the new one.
 - Opened at login, it starts without showing the window
-- Always Visible: windows of the apps on this list are never blurred. Blinders
-  tiles the blur around their uncovered parts (up to 48 tiles, then it gives up
-  on holes). Add App… picks from /Applications.
 - Background: Light, Medium, Heavy (blur), or Blackout (solid black, no grain)
 - Grain: Off, Subtle, Strong (film-grain speckle over the blur, see `docs/grain-sample.png`)
 - Shake Sensitivity: High, Medium (default), Low
@@ -106,8 +103,6 @@ shakes but false-toggled 6–33 times an hour, so no preset uses it.
   load, which combos are refused, and registering with macOS are self-tested.
   Typing a new shortcut into the window and pressing it system-wide are not
   tested by Claude (synthetic key presses need Accessibility permission).
-- v0.9.0 Always Visible: the hole math (tiles cover exactly the rest, never
-  overlap a hole or each other, skip parts covered by windows above) is
-  self-tested, and the list renders in the window. Not yet checked on screen:
-  the Mac was locked. Hole corners are square, so a rounded window's corners
-  show a sliver of sharp background.
+- v0.9.0 added Always Visible apps (holes tiled into the blur around chosen
+  apps' windows). It made switching jumpy, so v0.9.1 removed it and restored
+  the v0.8.0 code.
