@@ -44,6 +44,15 @@ final class BlindersModel: ObservableObject {
         }
     }
 
+    /// Bundle IDs of apps whose windows are never blurred, in the order added.
+    @Published var alwaysVisible: [String] {
+        didSet { overlay.alwaysVisible = Set(alwaysVisible); defaults.set(alwaysVisible, forKey: "alwaysVisible") }
+    }
+
+    func addAlwaysVisible(_ ids: [String]) {
+        alwaysVisible += ids.filter { !alwaysVisible.contains($0) && $0 != Bundle.main.bundleIdentifier }
+    }
+
     @Published var shortcuts: ShortcutSet {
         didSet { shortcuts.save(to: defaults); registerShortcuts() }
     }
@@ -138,12 +147,14 @@ final class BlindersModel: ObservableObject {
         speed = MotionSpeed(rawValue: defaults.string(forKey: "motionSpeed") ?? "") ?? .normal
         openAtLogin = SMAppService.mainApp.status == .enabled
         shortcuts = ShortcutSet.load(from: defaults)
+        alwaysVisible = defaults.stringArray(forKey: "alwaysVisible") ?? []
 
         // didSet doesn't run during init, so push the starting values through by hand.
         guard live else { return }
         overlay.strength = strength
         overlay.grain = grain
         overlay.speed = speed
+        overlay.alwaysVisible = Set(alwaysVisible)
         shake.sensitivity = sensitivity
         shake.isEnabled = shakeEnabled
         overlay.setOn(isOn)
