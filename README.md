@@ -3,8 +3,12 @@
 Mac app that blurs everything except the active window. Lives in the Dock, not
 the menu bar. Closing the window keeps it running; click the Dock icon to get it back.
 
-- Toggle: ⌃⌥B, shake the cursor (side to side or up and down), the switch in the
-  window, or right-click the Dock icon
+- Toggle: a shortcut (⌃⌥B by default), shake the cursor (side to side or up and
+  down), the switch in the window, or right-click the Dock icon
+- Shortcuts, all changeable in the window: Turn on or off (⌃⌥B), Blackout on or
+  off (⌃⌥K), Next background, Open Blinders. Click one, then press the new combo;
+  Esc cancels, Delete removes. A combo needs ⌘, ⌥, or ⌃, or can be an F-key alone.
+  A combo already used by another action moves to the new one.
 - Opened at login, it starts without showing the window
 - Background: Light, Medium, Heavy (blur), or Blackout (solid black, no grain)
 - Grain: Off, Subtle, Strong (film-grain speckle over the blur, see `docs/grain-sample.png`)
@@ -15,7 +19,7 @@ the menu bar. Closing the window keeps it running; click the Dock icon to get it
 - Debug log: `defaults write com.tannergrandstaff.blinders debugLog -bool true`,
   relaunch, then read `~/Library/Logs/Blinders.log`
 - Hides during Mission Control (`.transient` collection behavior)
-- Automation: `open -g blinders://on`, `blinders://off`, `blinders://toggle`, `blinders://settings`
+- Automation: `open -g blinders://on`, `blinders://off`, `blinders://toggle`, `blinders://blackout`, `blinders://settings`
 
 ## Install
 
@@ -95,3 +99,7 @@ shakes but false-toggled 6–33 times an hour, so no preset uses it.
   (4 times a second otherwise). CPU went from 2.4% to 1.3% of one core over
   30 s of normal use. ⌘` switches inside one app are caught at the slow rate.
 - v0.7.0: Blackout checked in the settings render only; not looked at on screen.
+- v0.8.0 shortcuts: display, defaults, moving a combo between actions, save and
+  load, which combos are refused, and registering with macOS are self-tested.
+  Typing a new shortcut into the window and pressing it system-wide are not
+  tested by Claude (synthetic key presses need Accessibility permission).

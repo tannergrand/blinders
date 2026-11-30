@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import SwiftUI
 
 /// Headless checks: `Blinders.app/Contents/MacOS/Blinders --selftest`
@@ -76,6 +77,32 @@ enum SelfTest {
         _ = fires(amplitude: 150, legSeconds: 0.1, legs: 6, detector: &d)
         check("vertical shake inside horizontal's cooldown does not double-fire",
               fires(amplitude: 150, legSeconds: 0.1, legs: 6, start: 0.65, vertical: true, detector: &d) == 0)
+
+        // Shortcuts
+        let ctrlOptB = Shortcut(keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(controlKey | optionKey))
+        check("⌃⌥B displays as ⌃⌥B", ctrlOptB.display == "⌃⌥B")
+        check("default on/off shortcut is ⌃⌥B", ShortcutSet.defaults[.toggle] == ctrlOptB)
+        var set = ShortcutSet.defaults
+        let moved = set.assign(ctrlOptB, to: .nextBackground)
+        check("a combo in use moves to the new action", moved == .toggle && set[.toggle] == nil && set[.nextBackground] == ctrlOptB)
+        if let suite = UserDefaults(suiteName: "com.tannergrandstaff.blinders.selftest") {
+            suite.removePersistentDomain(forName: "com.tannergrandstaff.blinders.selftest")
+            set.save(to: suite)
+            check("shortcuts survive save and load, removals included", ShortcutSet.load(from: suite) == set)
+            suite.removePersistentDomain(forName: "com.tannergrandstaff.blinders.selftest")
+        }
+        func key(_ code: Int, _ flags: NSEvent.ModifierFlags) -> NSEvent? {
+            NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+                             context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false,
+                             keyCode: UInt16(code))
+        }
+        check("Shift alone is refused", key(kVK_ANSI_B, .shift).flatMap(Shortcut.init(event:)) == nil)
+        check("a plain letter is refused", key(kVK_ANSI_B, []).flatMap(Shortcut.init(event:)) == nil)
+        check("an F-key alone is accepted", key(kVK_F6, []).flatMap(Shortcut.init(event:))?.display == "F6")
+        check("⌘⇧L is accepted", key(kVK_ANSI_L, [.command, .shift]).flatMap(Shortcut.init(event:))?.display == "⇧⌘L")
+        let odd = Shortcut(keyCode: UInt32(kVK_F19), modifiers: UInt32(controlKey | optionKey | shiftKey | cmdKey))
+        check("a hotkey registers with macOS", HotKeyCenter.shared.register(id: 99, odd) {})
+        HotKeyCenter.shared.unregister(id: 99)
 
         check("SkyLight blur symbols resolve", Blur.isAvailable)
         check("SkyLight screen-update grouping resolves", ScreenUpdates.isAvailable)

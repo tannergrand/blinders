@@ -25,13 +25,6 @@ struct SettingsView: View {
             }
 
             Section("Turn On and Off") {
-                LabeledContent("Keyboard shortcut") {
-                    Text("⌃ ⌥ B")
-                        .font(.system(.body, design: .rounded).weight(.medium))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
-                }
                 Toggle("Shake the cursor", isOn: $model.shakeEnabled)
                 Picker("Shake sensitivity", selection: $model.sensitivity) {
                     ForEach(ShakeSensitivity.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -53,6 +46,20 @@ struct SettingsView: View {
             }
 
             Section {
+                ForEach(ShortcutAction.allCases, id: \.self) { action in
+                    LabeledContent(action.title) { ShortcutRecorder(model: model, action: action) }
+                }
+            } header: {
+                Text("Shortcuts")
+            } footer: {
+                if model.recording != nil {
+                    Text("Press the new shortcut. Esc cancels. Delete removes it.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Section {
                 Toggle("Open at login", isOn: $model.openAtLogin)
             }
         }
@@ -60,5 +67,41 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct ShortcutRecorder: View {
+    @ObservedObject var model: BlindersModel
+    let action: ShortcutAction
+
+    private var isRecording: Bool { model.recording == action }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if model.failedShortcuts.contains(action) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                    .help("macOS didn't accept this shortcut. Try another.")
+            }
+            if model.shortcuts[action] != nil && !isRecording {
+                Button {
+                    model.shortcuts.assign(nil, to: action)
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Remove shortcut")
+            }
+            Button {
+                model.recording = isRecording ? nil : action
+            } label: {
+                Text(isRecording ? "Type shortcut" : (model.shortcuts[action]?.display ?? "None"))
+                    .font(.system(.body, design: .rounded).weight(.medium))
+                    .foregroundStyle(model.shortcuts[action] == nil && !isRecording ? .secondary : .primary)
+                    .frame(minWidth: 110)
+            }
+            .buttonStyle(.bordered)
+            .tint(isRecording ? .accentColor : nil)
+        }
     }
 }

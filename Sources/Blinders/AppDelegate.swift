@@ -4,7 +4,6 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var model: BlindersModel!
-    private var hotKey: HotKey?
     private var window: NSWindow?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -17,9 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = BlindersModel()
         model.shake.onShake = { [weak self] in self?.toggle() }
-        hotKey = HotKey(keyCode: UInt32(kVK_ANSI_B), modifiers: UInt32(controlKey | optionKey)) { [weak self] in
-            self?.toggle()
-        }
+        model.onShowWindow = { [weak self] in self?.showWindow() }
         NSApp.mainMenu = makeMainMenu()
 
         // Opened at login: run quietly in the Dock. Opened by hand: show the window.
@@ -43,10 +40,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               action: #selector(toggle), keyEquivalent: "")
         item.target = self
         menu.addItem(item)
+        let blackout = NSMenuItem(title: model.strength == .blackout && model.isOn ? "Turn Blackout Off" : "Turn Blackout On",
+                                  action: #selector(toggleBlackout), keyEquivalent: "")
+        blackout.target = self
+        menu.addItem(blackout)
         return menu
     }
 
-    @objc func toggle() { model.isOn.toggle() }
+    @objc func toggle() { model.perform(.toggle) }
+    @objc func toggleBlackout() { model.perform(.blackout) }
 
     @objc func showWindow() {
         if window == nil {
@@ -77,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "on": model.isOn = true
         case "off": model.isOn = false
         case "toggle": toggle()
+        case "blackout": toggleBlackout()
         case "settings": showWindow()
         default: break
         }
@@ -88,9 +91,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "About Blinders", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        let toggleItem = appMenu.addItem(withTitle: "Turn Blinders On or Off", action: #selector(toggle), keyEquivalent: "b")
-        toggleItem.keyEquivalentModifierMask = [.control, .option]
+        let toggleItem = appMenu.addItem(withTitle: "Turn Blinders On or Off", action: #selector(toggle), keyEquivalent: "")
         toggleItem.target = self
+        let blackoutItem = appMenu.addItem(withTitle: "Blackout On or Off", action: #selector(toggleBlackout), keyEquivalent: "")
+        blackoutItem.target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "Hide Blinders", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(withTitle: "Quit Blinders", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
