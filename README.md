@@ -76,3 +76,12 @@ shakes but false-toggled 6–33 times an hour, so no preset uses it.
   shadow, grain that jumped, a frame between two window-server requests), but
   the old window's edge still snapped at the end. v0.6.0 removed the option:
   switching is instant again.
+- v0.6.1: instant switching still flashed now and then. macOS can post the
+  activation notice before it raises the new window, so the blur was placed
+  under a window that was still low in the stack, and it stayed there until a
+  once-a-second recheck. Every tick (now 20 Hz) checks that the blur sits
+  directly under the front window and fixes it if not. After a Space change it
+  waits 0.3 s for the slide to finish before placing the blur, and all screens'
+  overlays move in one frame. The follow-up checks and the Space wait are taken
+  from Dimsum (github.com/nshi/dimsum, MIT). Not yet measured on screen: the Mac
+  was locked.

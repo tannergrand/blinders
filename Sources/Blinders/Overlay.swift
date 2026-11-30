@@ -148,6 +148,29 @@ enum FrontWindow {
         return nil
     }
 
+    /// True when the overlay sits directly under `wid`: nothing visible between
+    /// them, and no overlay window above it.
+    static func overlay(_ overlays: Set<CGWindowID>, isDirectlyBelow wid: CGWindowID) -> Bool {
+        let opts: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+        guard let list = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) as? [[String: Any]] else { return false }
+        var passedTarget = false
+        for info in list where (info[kCGWindowLayer as String] as? Int) == 0 {
+            guard let n = info[kCGWindowNumber as String] as? Int else { continue }
+            let id = CGWindowID(n)
+            if id == wid { passedTarget = true; continue }
+            if overlays.contains(id) { return passedTarget }
+            if passedTarget {
+                // A visible window between the target and the overlay is wrong;
+                // invisible helper windows don't count.
+                if let alpha = info[kCGWindowAlpha as String] as? Double, alpha < 0.01 { continue }
+                if let b = info[kCGWindowBounds as String] as? [String: Any],
+                   let rect = CGRect(dictionaryRepresentation: b as CFDictionary),
+                   rect.width < 40 || rect.height < 40 { continue }
+                return false
+            }
+        }
+        return false
+    }
 }
 
 enum MotionSpeed: String, CaseIterable {
@@ -253,6 +276,7 @@ final class OverlayController {
     private var shown = false
     private var ticks = 0
     private var lastExternalPID: pid_t?
+    private var settlingUntil: CFTimeInterval = 0
     private let myPID = ProcessInfo.processInfo.processIdentifier
 
     init() {
@@ -266,13 +290,22 @@ final class OverlayController {
         ) { [weak self] _ in self?.tick(force: true) }
 
         let ws = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
-            ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+        ws.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.tick(force: true)
+            // macOS can post this before it raises the new window, and keeps
+            // animating the activation for a moment after. Check again while it lands.
+            for delay in [0.03, 0.08, 0.15, 0.3] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self?.tick(force: false) }
+            }
+        }
+        // Reordering during the Space slide flashes the blur over the arriving
+        // windows. Wait for the slide to finish (as Dimsum does), then place it once.
+        ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            self.settlingUntil = CACurrentMediaTime() + 0.3
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.32) { [weak self] in
+                self?.lastFront = 0
                 self?.tick(force: true)
-                // The window list can trail the notification by a frame or two.
-                for delay in [0.04, 0.12] {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { self?.tick(force: false) }
-                }
             }
         }
         if let front = NSWorkspace.shared.frontmostApplication, front.processIdentifier != myPID {
@@ -287,8 +320,9 @@ final class OverlayController {
             if primary.windows.isEmpty { rebuild() }
             lastFront = 0
             tick(force: true)
-            // 10 Hz catches window switches inside one app, which post no notification.
-            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            // 20 Hz catches window switches inside one app, which post no notification,
+            // and puts the blur back within 50 ms if anything slips between.
+            timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
                 self?.tick(force: false)
             }
         } else {
@@ -311,7 +345,7 @@ final class OverlayController {
     }
 
     private func tick(force: Bool) {
-        guard isOn else { return }
+        guard isOn, CACurrentMediaTime() >= settlingUntil else { return }
         ticks += 1
         guard let front = NSWorkspace.shared.frontmostApplication else { return }
         var target: CGWindowID?
@@ -327,7 +361,7 @@ final class OverlayController {
             target = FrontWindow.topWindow(of: pid)
         }
 
-        if ticks % 10 == 0 || force { debug("tick front=\(front.localizedName ?? "?") target=\(target.map(String.init) ?? "nil") last=\(lastFront) shown=\(shown)") }
+        if force { debug("tick front=\(front.localizedName ?? "?") target=\(target.map(String.init) ?? "nil") last=\(lastFront) shown=\(shown)") }
         guard let wid = target else {
             // Desktop or a windowless app has focus: nothing to single out.
             lastFront = 0
@@ -336,7 +370,7 @@ final class OverlayController {
         }
         if !shown {
             lastFront = wid
-            primary.order(below: wid)
+            place(below: wid)
             primary.applyStyle()
             fade(to: 1)
             return
@@ -344,13 +378,21 @@ final class OverlayController {
         if wid != lastFront {
             debug("switch \(lastFront) -> \(wid) front=\(front.localizedName ?? "?")")
             lastFront = wid
-            primary.order(below: wid)
+            place(below: wid)
             return
         }
-        // Re-assert the order about once a second in case a window slipped in between.
-        if force || ticks % 10 == 0 {
-            primary.order(below: wid)
+        // Same window, but is the blur still right under it? An activation notice can
+        // arrive before macOS raises the window, which used to leave the blur too low
+        // for up to a second, with other windows sharp. Check on every tick instead.
+        if force || !FrontWindow.overlay(overlayIDs, isDirectlyBelow: wid) {
+            if !force { debug("misplaced under \(wid), fixing") }
+            place(below: wid)
         }
+    }
+
+    /// All screens' overlays move in one frame, so a second display can't lag a frame behind.
+    private func place(below wid: CGWindowID) {
+        ScreenUpdates.atomically { primary.order(below: wid) }
     }
 
     /// On/off fade of the main layer. Reversing mid-fade starts from wherever it is.
